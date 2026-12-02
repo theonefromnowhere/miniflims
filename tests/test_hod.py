@@ -142,3 +142,18 @@ def test_cic_regrid_preserves_mean_and_positivity():
     assert r.shape == (8, 8, 8) and r.min() > 0
     assert r.mean() == pytest.approx(rho.mean())
     np.testing.assert_allclose(cic_regrid(np.ones((16,) * 3), 4), 1.0)
+
+
+def test_read_npz_without_velocities_abacus_layout(tmp_path):
+    # efondi's Abacus files: pos, mass, box, z, mass_threshold, particle_mass, cleaned
+    f = tmp_path / "halos_z0.300.npz"
+    pos = np.array([[1.0, 2.0, 3.0], [2000.5, 5.0, 6.0]], np.float32)
+    np.savez(f, pos=pos, mass=np.array([4e12, 1e14], np.float32), box=2000.0, z=0.3,
+             mass_threshold=3e12, particle_mass=1.0135e10, cleaned=False)
+    cat = read_halos(f)
+    assert len(cat) == 2 and cat.redshift == pytest.approx(0.3) and cat.box == 2000.0
+    np.testing.assert_array_equal(cat.vel, 0.0)
+    assert cat.pos[1, 0] == pytest.approx(0.5)
+    gal = populate(cat, Zheng07HOD(11.0, 0.1, np.log10(3e12), 13.7, 1.0), np.random.default_rng(0))
+    assert gal.central.sum() == 2 and np.all(np.isfinite(gal.vel))  # every halo gets its central
+

@@ -1,0 +1,59 @@
+# Self-consistency test for configs/abacus_*_m13_64_pl.yaml: the same model and
+# settings (2 Gpc/h, 64^3, z = 0.3, Abacus c000 cosmology, 2LPT, local template,
+# power law, lambda_ps = 100, f_NL held until sweep 400), but the data are a mock
+# drawn from the model itself with the values the Abacus runs found:
+# nbar = 12.7 galaxies per cell, alpha = 2.47, f_NL = 0. Unbiased f_NL here means
+# the -150 offset of the Abacus runs is model mismatch.
+#
+#   cluster/slurm/submit.sh configs/selftest_local_m13_64_pl.yaml
+precision: float64
+
+cosmology: {h: 0.6736, omega_m: 0.3138, omega_b: 0.0493, n_s: 0.9649, sigma8: 0.8114}
+
+grid: {n_grid: 64, box_size: 2000.0}
+
+forward:
+  model: 2lpt
+  redshift: 0.3
+
+png:
+  enabled: true
+  template: local
+  local_exact: true  # Phi_G^2 - <Phi_G^2>, as in the simulation ICs
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+
+galaxies:
+  nbar: {init: 12.7, lower: 0.01, upper: 1000.0}
+  bias:
+    model: power_law  # B = rho^alpha
+    params:
+      alpha: {init: 1.0, lower: 0.0, upper: 5.0}
+  likelihood:
+    model: poisson
+
+data:
+  source: mock  # drawn from this model: 2LPT + power law + Poisson
+  mock:
+    seed: 7
+    truth: {nbar: 12.7, alpha: 2.47, f_NL: 0.0}
+
+sampler:
+  n_chains: 2
+  n_warmup: 3000
+  n_samples: 7000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.02, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_sweep: 400}
+
+output:
+  dir: runs/selftest_local_m13_64_pl
+  log_every: 20
+  progress_interval: 60

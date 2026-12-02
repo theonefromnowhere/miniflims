@@ -1,0 +1,71 @@
+# Self-consistency test for abacus_*_m13_64_tcola128_oracle_bsfull, LOCAL template (exact Phi_G^2 - <Phi_G^2>, as the Abacus runs):
+# the data are a mock drawn from the inference model itself, local f_NL = 30
+# (sibling configs: f_NL = 0, 30, 100; same seed, so the three mocks share the white noise
+# and differ only by f_NL, like the Abacus c000/c300/c302 ph000 boxes).
+# Mock = 128^3 Gaussian white noise -> local PNG (exact) -> tCOLA (10 steps from z = 19,
+# 256^3 force mesh, lattice offset 0.25) -> 64^3 density -> oracle stdp of the c000 box
+# (shape fixed, nbar 12.711, ~12.7 galaxies per cell) -> Poisson. Inference: the same model,
+# priors (lambda_ps, lambda_kurt, lambda_bs = 100) and sampler as the Abacus tcola128 runs.
+# Question: is f_NL unbiased when the forward model is exact? Same inference as the Abacus tcola128 runs,
+# template included (the equilateral siblings selftest_eq* differ in the template only).
+#
+#   cluster/slurm/submit.sh -p gpu_h100 -t 2-00:00:00 configs/selftest_loc30_m13_64_tcola128_oracle_bsfull.yaml
+precision: float64
+
+cosmology: {h: 0.6736, omega_m: 0.3138, omega_b: 0.0493, n_s: 0.9649, sigma8: 0.8114}
+
+grid: {n_grid: 128, n_mesh: 64, box_size: 2000.0}
+
+forward:
+  model: tcola
+  redshift: 0.3
+  cola: {n_steps: 10, z_start: 19.0, force_sampling: 2}  # 256^3 force mesh
+  lattice_offset: 0.25  # = default 0.5 / force_sampling; see the header
+
+png:
+  enabled: true
+  template: local
+  local_exact: true  # Phi_G^2 - <Phi_G^2>, as in the simulation ICs
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+  lambda_kurt: 100.0  # white-noise excess kurtosis pinned to ~ +-0.0003 (Gaussian scatter 0.0034 at 128^3)
+  bispectrum: {lambda_bs: 100.0, n_bins: 12, k_max: 0.1742}  # same bins as at 64^3 (k <= its sqrt(3) k_Nyq)
+
+galaxies:
+  nbar: {init: 12.711, lower: 0.01, upper: 1000.0}
+  bias:
+    model: stdp  # Manticore form, shape fixed (oracle fit, scratchpad oracle_fit.py)
+    params:
+      gamma_t: {init: -0.5045, lower: -5.0, upper: 3.0, sample: false}
+      gamma_s: {init: 0.282, lower: 0.05, upper: 5.0, sample: false}
+      alpha: {init: 2.9881, lower: 0.0, upper: 5.0, sample: false}
+      beta: {init: 1.6216, lower: 0.0, upper: 3.0, sample: false}
+      beta_0: {init: 0.4379, lower: -2.0, upper: 5.0, sample: false}
+  likelihood:
+    model: poisson
+
+data:
+  source: mock  # drawn from this model; nuisance truth = the inits above
+  mock:
+    seed: 7
+    truth: {f_NL: 30.0}
+
+sampler:
+  n_chains: 2
+  n_warmup: 3000
+  n_samples: 7000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.01, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_sweep: 400}
+
+output:
+  dir: runs/selftest_loc30_m13_64_tcola128_oracle_bsfull
+  log_every: 20
+  progress_interval: 60

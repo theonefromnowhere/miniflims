@@ -33,13 +33,13 @@ class Block(NamedTuple):
 
 
 def gated_block(block: Block, is_open: Callable) -> Block:
-    """``block`` acting only on sweeps where ``is_open(state)`` (a scalar
-    bool, for one chain) holds; otherwise the state and the block's
+    """``block`` acting only on sweeps where ``is_open(state, hyper)`` (a
+    scalar bool, for one chain) holds; otherwise the state and the block's
     adaptation are left as they were. The block is evaluated either way (as
     under vmap over chains anyway). Adds ``active`` to the block's info."""
 
     def step(key, state, bstate, hyper, warmup: bool):
-        on = is_open(state)
+        on = is_open(state, hyper)
         new_state, new_bs, info = block.step(key, state, bstate, hyper, warmup)
 
         def pick(a, b):

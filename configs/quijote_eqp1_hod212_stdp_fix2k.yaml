@@ -1,0 +1,66 @@
+# configs/quijote_eqp1_hod212_stdp.yaml with f_NL held at 0 for the first 2000
+# sweeps (gate on the sweep index instead of <x^2> >= 0.95). In that run the
+# sparse data (0.24 galaxies per cell) brought <x^2> to 0.95 by sweep ~90, long
+# before the likelihood had converged, and f_NL ran to the -3000 bound in both
+# chains (stopped at sweep 1038). Warm-up 3000 sweeps so that the PNG slice
+# width still adapts after the gate opens and all kept samples have f_NL free;
+# 10 000 sweeps in total.
+#
+#   cluster/slurm/submit.sh configs/quijote_eqp1_hod212_stdp_fix2k.yaml
+precision: float64
+
+cosmology: {h: 0.6711, omega_m: 0.3175, omega_b: 0.049, n_s: 0.9624, sigma8: 0.834}
+
+grid: {n_grid: 64, box_size: 1000.0}
+
+forward:
+  model: 2lpt
+
+png:
+  enabled: true
+  template: equilateral
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+# Manticore's power-spectrum prior on the white noise (Eq. 6) with their
+# strength lambda_ps = 100: keeps the binned white-noise spectrum P_i / P_bar
+# flat (12 |k| bins), so the initial conditions cannot be reshaped to make
+# 2LPT mimic the N-body density.
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+
+galaxies:
+  nbar: {init: 0.2, lower: 0.01, upper: 100.0}
+  bias:
+    model: stdp
+    # bounds of configs/manticore_like.yaml: B(rho) stays monotonically
+    # increasing (log slope >= alpha - beta^2), against the mirror mode
+    params:
+      gamma_t: {init: -1.0, lower: -4.0, upper: 1.0}
+      gamma_s: {init: 0.5, lower: 0.1, upper: 3.0}
+      alpha: {init: 1.0, lower: 0.5, upper: 4.0}
+      beta: {init: 0.3, lower: 0.0, upper: 0.7}
+      beta_0: {init: 1.5, lower: 0.0, upper: 4.0}
+  likelihood:
+    model: poisson
+
+data:
+  source: file
+  path: data/quijote/hod_lrg212_eqp100_1_64.npz
+
+sampler:
+  n_chains: 2
+  n_warmup: 3000
+  n_samples: 7000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.02, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_sweep: 2000}
+
+output:
+  dir: runs/quijote_eqp1_hod212_stdp_fix2k
+  log_every: 20
+  progress_interval: 60

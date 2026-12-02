@@ -1,0 +1,71 @@
+# 2LPT field-level inference of the Quijote-PNG EQ_p box (equilateral,
+# f_NL = +100, realisation 1) from an LRG HOD mock: Zheng et al. (2009) SDSS
+# LRG M_g < -21.8 HOD (Appendix B; sigma8 = 0.834, mass scales x Omega_m/0.24)
+# on the Rockstar catalogue ~/Downloads/out_4_pid_eqp100_1.list (z = 0, M200b,
+# host halos; catalogue incomplete below ~10^13.8 Msun/h), NGP counts on 64^3
+# (n_g = 2.0e-5 (h/Mpc)^3), made with
+#   scripts/make_hod_mock.py ~/Downloads/out_4_pid_eqp100_1.list --hod zheng09_lrg_21.8 \
+#       --sigma8 0.834 -c configs/quijote_eq_2lpt.yaml --matter-cube ~/Downloads/quijote_png_eq.npy \
+#       --truth-png 100 -o data/quijote/hod_lrg218_eqp100_1_64.npz
+# Model as configs/quijote_eq_2lpt_ps100.yaml (2LPT, lambda_ps = 100, PNG gate
+# at <x^2> >= 0.95), with Manticore's stdp bias (chosen by the user; at the true
+# density it fits the mock ~1340 better in ln L than a power law).
+#
+#   cluster/slurm/submit.sh configs/quijote_eqp1_hod218_stdp.yaml
+precision: float64
+
+cosmology: {h: 0.6711, omega_m: 0.3175, omega_b: 0.049, n_s: 0.9624, sigma8: 0.834}
+
+grid: {n_grid: 64, box_size: 1000.0}
+
+forward:
+  model: 2lpt
+
+png:
+  enabled: true
+  template: equilateral
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+# Manticore's power-spectrum prior on the white noise (Eq. 6) with their
+# strength lambda_ps = 100: keeps the binned white-noise spectrum P_i / P_bar
+# flat (12 |k| bins), so the initial conditions cannot be reshaped to make
+# 2LPT mimic the N-body density.
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+
+galaxies:
+  nbar: {init: 0.07, lower: 0.01, upper: 100.0}
+  bias:
+    model: stdp
+    # bounds of configs/manticore_like.yaml: B(rho) stays monotonically
+    # increasing (log slope >= alpha - beta^2), against the mirror mode
+    params:
+      gamma_t: {init: -1.0, lower: -4.0, upper: 1.0}
+      gamma_s: {init: 0.5, lower: 0.1, upper: 3.0}
+      alpha: {init: 1.0, lower: 0.5, upper: 4.0}
+      beta: {init: 0.3, lower: 0.0, upper: 0.7}
+      beta_0: {init: 1.5, lower: 0.0, upper: 4.0}
+  likelihood:
+    model: poisson
+
+data:
+  source: file
+  path: data/quijote/hod_lrg218_eqp100_1_64.npz
+
+sampler:
+  n_chains: 2
+  n_warmup: 1000
+  n_samples: 9000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.02, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_field_variance: 0.95}
+
+output:
+  dir: runs/quijote_eqp1_hod218_stdp
+  log_every: 20
+  progress_interval: 60

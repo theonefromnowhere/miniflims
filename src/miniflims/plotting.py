@@ -183,6 +183,7 @@ def plot_run(run_dir, max_field_samples: int = 40) -> list[Path]:
     else:
         return out
     flat = fields.reshape(-1, *fields.shape[2:])
+    has_rho = "truth/rho" in z  # also for simulation data, which has no truth nuisance
     sel_idx = np.linspace(0, len(flat) - 1, min(max_field_samples, len(flat))).astype(int)
     sel = flat[sel_idx]
     # sweep at which each selected field was collected, to pair it with the
@@ -209,7 +210,7 @@ def plot_run(run_dir, max_field_samples: int = 40) -> list[Path]:
     ax.fill_between(k, lo, hi, color=SERIES[0], alpha=0.25, lw=0)
     ax.plot(k, mid, color=SERIES[0], label="posterior samples (median, 68%)")
     ax.plot(k, diag.power_spectrum(rho_mean - 1, box, nb)[1], color=SERIES[1], label="posterior-mean field")
-    if has_truth:
+    if has_rho:
         ax.plot(k, diag.power_spectrum(z["truth/rho"] - 1, box, nb)[1], color=INK, lw=1.2,
                 ls=(0, (4, 3)), label="truth")
     ax.set(yscale="log", xlabel="k  [h/Mpc]", ylabel="P(k)  [(Mpc/h)³]",
@@ -218,7 +219,7 @@ def plot_run(run_dir, max_field_samples: int = 40) -> list[Path]:
     ax.legend(loc="lower left")
 
     ax = axes[0, 1]
-    if has_truth:
+    if has_rho:
         pairs = [("evolved density", SERIES[1], rho - 1, z["truth/rho"] - 1)]
         if "truth/white_noise" in z:  # not for data drawn from a simulation
             pairs.insert(0, ("initial conditions", SERIES[0], sel, z["truth/white_noise"]))
@@ -250,14 +251,14 @@ def plot_run(run_dir, max_field_samples: int = 40) -> list[Path]:
     ext = (0, box, 0, box)
     lg = lambda a: np.log10(np.maximum(a[:, :, mid_z], 1e-2))
     panels = [("Posterior mean  log₁₀ ρ", lg(rho_mean)), ("Posterior std of ρ", rho_std[:, :, mid_z])]
-    if has_truth:
+    if has_rho:
         panels.insert(0, ("Truth  log₁₀ ρ", lg(z["truth/rho"])))
     else:
         panels.insert(0, ("Galaxy counts (catalogue 0)", z["counts"][0][:, :, mid_z]))
-    vmin = min(p[1].min() for p in panels[:2]) if has_truth else None
-    vmax = max(p[1].max() for p in panels[:2]) if has_truth else None
+    vmin = min(p[1].min() for p in panels[:2]) if has_rho else None
+    vmax = max(p[1].max() for p in panels[:2]) if has_rho else None
     for i, (ax, (title, data)) in enumerate(zip(axes[1], panels)):
-        shared = has_truth and i < 2
+        shared = has_rho and i < 2
         image(ax, data, seq, ext, title.split("  ")[-1] if "ρ" in title else "N",
               vmin if shared else None, vmax if shared else None)
         ax.set(title=title, xlabel="x  [Mpc/h]", ylabel="y  [Mpc/h]")

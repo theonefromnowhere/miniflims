@@ -24,6 +24,7 @@
 #   -A, --account A    Slurm account [your main group]
 #   --sps              declare the sps storage licence (automatic if a path is under /sps)
 #   --no-plot          do not run `miniflims plot` at the end
+#   -d, --dependency D start after other jobs, e.g. afterok:12345 (first job only, not resubmits)
 #   --dry-run          print the sbatch command and submit nothing
 #
 # Everything after CONFIG is passed to `miniflims run` (use -o key=value
@@ -34,7 +35,7 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 JOB_SCRIPT="$REPO/cluster/slurm/job.slurm"
 
 MODE=gpu PARTITION="" TIME="" CPUS="" MEM="" NAME="" RUNS_DIR="${MINIFLIMS_RUNS:-${MINIFLIMS_BASE:-/sps/euclid/Users/$USER}/miniflims_runs}"
-SEEDS="" RESUBMITS=10 LEAD=900 ACCOUNT="" SPS=0 PLOT=1 DRY=0
+SEEDS="" RESUBMITS=10 LEAD=900 ACCOUNT="" SPS=0 PLOT=1 DRY=0 DEPEND=""
 
 die() { echo "submit.sh: $*" >&2; exit 2; }
 need() { [ $# -ge 2 ] || die "option $1 needs a value"; }
@@ -55,8 +56,9 @@ while [ $# -gt 0 ]; do
         -A | --account) need "$@"; ACCOUNT="$2"; shift ;;
         --sps) SPS=1 ;;
         --no-plot) PLOT=0 ;;
+        -d | --dependency) need "$@"; DEPEND="$2"; shift ;;
         --dry-run) DRY=1 ;;
-        -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) die "unknown option $1 (see --help)" ;;
         *) break ;;
     esac
@@ -92,6 +94,7 @@ OPTS=(--partition="$PARTITION" --time="$TIME" --cpus-per-task="$CPUS" --mem="$ME
 [ "$SPS" = 1 ] && OPTS+=(--licenses=sps)
 
 SUBMIT=(sbatch --parsable --export=ALL "${OPTS[@]}" --job-name="mf-$NAME")
+[ -n "$DEPEND" ] && SUBMIT+=(--dependency="$DEPEND")  # not in OPTS: resubmits must not wait
 if [ -n "$SEEDS" ]; then
     SUBMIT+=(--array="$SEEDS" --output="$LOG_DIR/%x-seed%a-%A_%a.out")
 else

@@ -252,6 +252,36 @@ def test_bispectrum_prior_calibration_sensitivity_and_gradient(small_cfg):
     directional_check(lambda v: m.log_prior_field(v), x)
     # hyper-parameters override the config values (schedules)
     assert float(m.log_prior_field(x, {"lambda_ps": 0.0, "lambda_bs": 0.0})) == pytest.approx(base)
+    # the per-bin tensor form equals the explicit triple product over every kept triangle
+    d = np.asarray(jnp.fft.irfftn(jnp.fft.rfftn(x)[None] * m._bs["masks"], s=x.shape, axes=(1, 2, 3)))
+    ref = np.array([np.sum(d[i] * d[j] * d[l]) for i, j, l in np.asarray(m._bs["idx"])])
+    np.testing.assert_allclose(np.asarray(m._white_noise_bispectrum_raw(x)), ref, rtol=1e-10, atol=1e-12 * np.abs(ref).max())
+
+
+def test_kurtosis_prior_value_calibration_and_gradient(small_cfg):
+    cfg = update(small_cfg, {"grid": {"n_grid": 16}, "prior": {"lambda_kurt": 100.0}})
+    m = FieldModel(cfg, build_response(cfg))
+    off = FieldModel(update(cfg, {"prior": {"lambda_kurt": 0.0}}), build_response(cfg))
+    assert m.hyper_defaults["lambda_kurt"] == 100.0 and not off._kurt_on
+    rng = np.random.default_rng(5)
+    # calibrated: kappa / sigma ~ N(0, 1) for Gaussian white noise, and the same kappa as the diagnostics
+    z = []
+    for _ in range(200):
+        x = rng.standard_normal((16,) * 3)
+        k, sig = m.white_noise_kurtosis(jnp.asarray(x))
+        z.append(float(k) / sig)
+    assert float(k) == pytest.approx(diag.gaussianity_moments(x)["kurtosis"], abs=1e-12)
+    assert abs(np.mean(z)) < 0.25 and 0.8 < np.std(z) < 1.2
+    x = jnp.asarray(rng.standard_normal((16,) * 3))
+    k, sig = m.white_noise_kurtosis(x)
+    assert float(m.log_prior_field(x)) == pytest.approx(float(off.log_prior_field(x)) - 50.0 * float(k / sig) ** 2, rel=1e-12)
+    heavy = rng.standard_t(5, (16,) * 3)  # excess kurtosis 6
+    heavy = jnp.asarray(heavy / heavy.std())
+    assert float(off.log_prior_field(heavy)) - float(m.log_prior_field(heavy)) > 1e4
+    directional_check(lambda v: m.log_prior_field(v), x)
+    assert float(m.log_prior_field(x, {"lambda_kurt": 0.0})) == pytest.approx(float(off.log_prior_field(x)))
+    sched = update(small_cfg, {"sampler": {"n_warmup": 10, "schedules": {"lambda_kurt": {"start": 0.0, "end": 50.0, "n_steps": 5}}}})
+    assert FieldModel(sched, build_response(sched))._kurt_on  # on when a schedule uses it
 
 
 def test_bispectrum_prior_off_skips_calibration(small_cfg):

@@ -78,7 +78,11 @@ def _line(meta: dict, trace: dict, params, last: int, block: int, field=None) ->
         ll = trace["log_likelihood"][:, it - 1]
         parts.append("logL " + "/".join(f"{v:.0f}" for v in ll))
     if field is not None:  # white-noise variance: 1 in the typical set, < 1 while burning in from a small start
-        parts.append("var(x) " + "/".join(f"{v:.3f}" for v in field.reshape(field.shape[0], -1).var(axis=1)))
+        flat = field.reshape(field.shape[0], -1)
+        parts.append("var(x) " + "/".join(f"{v:.3f}" for v in flat.var(axis=1)))
+        d = flat - flat.mean(axis=1, keepdims=True)  # excess kurtosis; Gaussian scatter sqrt(24 / N)
+        kurt = (d**4).mean(axis=1) / (d**2).mean(axis=1) ** 2 - 3.0
+        parts.append("kurt(x) " + "/".join(f"{v:+.4f}" for v in kurt))
     for label, key, row, col in params:
         v = _values(trace, key, row, col)[:, it - 1]
         parts.append(f"{label} " + "/".join(f"{x:.4g}" for x in v))
@@ -86,8 +90,31 @@ def _line(meta: dict, trace: dict, params, last: int, block: int, field=None) ->
 
 
 def _truths(meta: dict) -> dict:
-    truth = meta["config"]["data"]["mock"]["truth"] if meta["config"]["data"]["source"] == "mock" else {}
-    return {k: (v[0] if isinstance(v, list) else v) for k, v in truth.items()}
+    cfg = meta["config"]
+    if cfg["data"]["source"] == "mock":
+        return {k: (v[0] if isinstance(v, list) else v) for k, v in cfg["data"]["mock"]["truth"].items()}
+    return _file_png_truth(cfg)
+
+
+def _file_png_truth(cfg: dict) -> dict:
+    """PNG truth stored in a data file (``truth_png``, e.g. the f_NL of the
+    simulation a mock was made from); the path is relative to the working
+    directory, as for the run itself."""
+    png = cfg.get("png") or {}
+    path = Path(str(cfg["data"].get("path") or ""))
+    if not png.get("enabled") or not path.is_file():
+        return {}
+    try:
+        with np.load(path, allow_pickle=False) as f:
+            if "truth_png" not in f.files:
+                return {}
+            values = np.atleast_1d(f["truth_png"]).astype(float)
+    except (OSError, ValueError):
+        return {}
+    from .png import TEMPLATES
+
+    names = ["f_NL"] + list(TEMPLATES[png["template"]].shape_params)
+    return dict(zip(names, values.tolist()))
 
 
 def _plot(run_dir: Path, meta: dict, trace: dict, params):

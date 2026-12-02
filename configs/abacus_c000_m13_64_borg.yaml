@@ -1,0 +1,60 @@
+# AbacusPNG c000 ph000 (local f_NL = 0; identified from the low-k halo bias, see
+# cluster/slurm/abacus_dense_mock.sh), Planck 2018 = Abacus c000 cosmology (cb), z = 0.3,
+# 2 Gpc/h. HOD: a central in every halo with M >= 1e13 Msun/h plus Zheng-type satellites
+# (M_0 = 1e13, M_1' = 1.7e14, alpha_sat = 1): n_g = 4.2e-4 (h/Mpc)^3, f_sat ~ 0.10,
+# ~12.7 galaxies per 64^3 cell. BORG's broken power-law bias (Neyrinck et al. 2014;
+# Jasche & Lavaux 2019), no non-local term;
+# 2LPT, local template, lambda_ps = 100, f_NL held at 0 until sweep 400.
+#
+#   cluster/slurm/submit.sh configs/abacus_c000_m13_64_borg.yaml
+precision: float64
+
+cosmology: {h: 0.6736, omega_m: 0.3138, omega_b: 0.0493, n_s: 0.9649, sigma8: 0.8114}
+
+grid: {n_grid: 64, box_size: 2000.0}
+
+forward:
+  model: 2lpt
+  redshift: 0.3
+
+png:
+  enabled: true
+  template: local
+  local_exact: true  # Phi_G^2 - <Phi_G^2>, as in the simulation ICs
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+
+galaxies:
+  nbar: {init: 12.7, lower: 0.01, upper: 1000.0}
+  bias:
+    model: truncated_power_law  # BORG: B = rho^alpha exp(-(rho/rho_g)^-epsilon), Neyrinck+14
+    params:
+      alpha: {init: 1.0, lower: 0.0, upper: 5.0}
+      rho_g: {init: 0.5, lower: 0.001, upper: 10.0}
+      epsilon: {init: 1.0, lower: 0.01, upper: 5.0}
+  likelihood:
+    model: poisson
+
+data:
+  source: file
+  path: data/abacus/c000_ph000_m13_64.npz
+
+sampler:
+  n_chains: 2
+  n_warmup: 3000
+  n_samples: 7000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.02, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_sweep: 400}
+
+output:
+  dir: runs/abacus_c000_m13_64_borg
+  log_every: 20
+  progress_interval: 60

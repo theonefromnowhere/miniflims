@@ -219,13 +219,15 @@ def read_quijote_fof(snapdir, snapnum: int = 4, box: float = 1000.0, omega_m: fl
 
 
 def read_npz(path) -> HaloCatalog:
-    """.npz with pos (N,3) Mpc/h, vel (N,3) km/s, mass (N,) Msun/h, box and
-    optionally rs (Mpc/h), vrms (km/s), redshift, omega_m, mass_def."""
+    """.npz with pos (N,3) Mpc/h, mass (N,) Msun/h, box and optionally vel
+    (N,3) km/s [zero], rs (Mpc/h), vrms (km/s), redshift (or z), omega_m,
+    mass_def. Without vel the halos are at rest: no RSD from halo motion."""
     with np.load(path) as f:
         g = {k: f[k] for k in f.files}
     opt = lambda k, d=None: (g[k].item() if g[k].ndim == 0 else g[k]) if k in g else d  # noqa: E731
-    return HaloCatalog(pos=np.mod(g["pos"], float(g["box"])), vel=g["vel"], mass=g["mass"], box=float(g["box"]),
-                       redshift=float(opt("redshift", 0.0)), omega_m=float(opt("omega_m", 0.3175)),
+    vel = g["vel"] if "vel" in g else np.zeros_like(g["pos"], dtype=np.float32)
+    return HaloCatalog(pos=np.mod(g["pos"], float(g["box"])), vel=vel, mass=g["mass"], box=float(g["box"]),
+                       redshift=float(opt("redshift", opt("z", 0.0))), omega_m=float(opt("omega_m", 0.3175)),
                        mass_def=str(opt("mass_def", "200m")), rs=opt("rs"), vrms=opt("vrms"),
                        meta=dict(source=str(path), format="npz"))
 

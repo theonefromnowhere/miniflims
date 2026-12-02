@@ -1,0 +1,57 @@
+# configs/quijote_eqp1_hod212_stdp_fix2k.yaml with the simple power-law bias
+# B = rho^alpha instead of stdp; everything else unchanged (2LPT, lambda_ps 100,
+# 3000 warm-up, 10 000 sweeps), but f_NL is held at 0 only for the first 400
+# sweeps instead of 2000.
+#
+#   cluster/slurm/submit.sh configs/quijote_eqp1_hod212_pl_fix400.yaml
+precision: float64
+
+cosmology: {h: 0.6711, omega_m: 0.3175, omega_b: 0.049, n_s: 0.9624, sigma8: 0.834}
+
+grid: {n_grid: 64, box_size: 1000.0}
+
+forward:
+  model: 2lpt
+
+png:
+  enabled: true
+  template: equilateral
+  params:
+    f_NL: {init: 0.0, lower: -3000.0, upper: 3000.0, width: 50.0}
+
+# Manticore's power-spectrum prior on the white noise (Eq. 6) with their
+# strength lambda_ps = 100: keeps the binned white-noise spectrum P_i / P_bar
+# flat (12 |k| bins), so the initial conditions cannot be reshaped to make
+# 2LPT mimic the N-body density.
+prior:
+  lambda_ps: 100.0
+  ps_prior_bins: 12
+
+galaxies:
+  nbar: {init: 0.2, lower: 0.01, upper: 100.0}
+  bias:
+    model: power_law
+    params:
+      alpha: {init: 1.0, lower: 0.0, upper: 5.0}
+  likelihood:
+    model: poisson
+
+data:
+  source: file
+  path: data/quijote/hod_lrg212_eqp100_1_64.npz
+
+sampler:
+  n_chains: 2
+  n_warmup: 3000
+  n_samples: 7000
+  thin: 10
+  blocks: [field, nuisance, png]
+  hmc: {step_size: 0.02, n_steps: 20, n_steps_min: 10, target_accept: 0.7}
+  checkpoint: {every: 20}
+  gates:
+    png: {min_sweep: 400}
+
+output:
+  dir: runs/quijote_eqp1_hod212_pl_fix400
+  log_every: 20
+  progress_interval: 60

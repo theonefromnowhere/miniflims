@@ -128,7 +128,12 @@ def main() -> None:
     def z(b):
         return {k: (np.asarray(b[k]) - mean[k]) / sig[k] for k in FIELDS}
 
-    truth = z(state_fields(jnp.asarray(data.truth["white_noise"]), jnp.asarray(data.truth["png"])))
+    if "white_noise" in data.truth:  # mock drawn from the model: every field has a truth
+        truth = z(state_fields(jnp.asarray(data.truth["white_noise"]), jnp.asarray(data.truth["png"])))
+    else:  # mock from a simulation: only the evolved density (truth_rho, e.g. CIC-regridded N-body)
+        b_rho = np.asarray(jax.jit(bis)(jnp.asarray(data.truth["rho"] - 1.0)))
+        truth = {"fin": (b_rho - mean["fin"]) / sig["fin"]}
+    has = lambda k: k in truth  # noqa: E731
 
     # posterior: field samples (both chains) + latest checkpoint
     png_trace = ckpt.trace["png"]
@@ -151,15 +156,18 @@ def main() -> None:
             "chi2_gaussian_expectation": n_tri, "fields": {}}
     for k in FIELDS:
         summ["fields"][k] = {
-            "chi2_truth": float(np.sum(truth[k] ** 2)),
             "chi2_samples_median": float(np.median(np.sum(P[k] ** 2, axis=1))),
             "chi2_latest": [float(np.sum(v**2)) for v in L[k]],
-            "chi2_sample_minus_truth_median": float(np.median(np.sum((P[k] - truth[k]) ** 2, axis=1))),
-            "corr_posterior_mean_truth": float(np.corrcoef(P[k].mean(0), truth[k])[0, 1]),
         }
+        if has(k):
+            summ["fields"][k].update({
+                "chi2_truth": float(np.sum(truth[k] ** 2)),
+                "chi2_sample_minus_truth_median": float(np.median(np.sum((P[k] - truth[k]) ** 2, axis=1))),
+                "corr_posterior_mean_truth": float(np.corrcoef(P[k].mean(0), truth[k])[0, 1]),
+            })
     (out / "summary.json").write_text(json.dumps(summ, indent=1))
     np.savez(out / "bispectra.npz", triangles=trip, centres=centres, edges=edges, sweeps=np.array(labels),
-             **{f"truth/{k}": truth[k] for k in FIELDS}, **{f"samples/{k}": P[k] for k in FIELDS},
+             **{f"truth/{k}": truth[k] for k in FIELDS if has(k)}, **{f"samples/{k}": P[k] for k in FIELDS},
              **{f"latest/{k}": L[k] for k in FIELDS}, **{f"mc_mean/{k}": mean[k] for k in mc},
              **{f"mc_std/{k}": sig[k] for k in mc})
 
@@ -178,26 +186,31 @@ def main() -> None:
         for c, v in enumerate(L[k]):
             ax.plot(tri_x, v - ref, "o", ms=2.5, color=SERIES[1 + c], alpha=0.8,
                     label=f"chain {c + 1}, sweep {ckpt.iteration}{' − truth' if diff else ''}")
-        if not diff:
+        if not diff and has(k):
             ax.step(tri_x, truth[k], where="mid", color=INK, lw=1.1, ls=(0, (3, 2)), label="truth")
         for s in k1_starts[1:]:
             ax.axvline(s - 0.5, color=MUTED, lw=0.5, alpha=0.6)
         ax.set_xlim(-0.5, n_tri - 0.5)
         f = summ["fields"][k]
-        txt = (f"χ²: truth {f['chi2_truth']:.0f}, samples {f['chi2_samples_median']:.0f} (Gaussian ≈ {n_tri})"
+        txt = ((f"χ²: truth {f['chi2_truth']:.0f}, " if has(k) else "χ²: ")
+               + f"samples {f['chi2_samples_median']:.0f} (Gaussian ≈ {n_tri})"
                if not diff else f"χ² of (sample − truth): {f['chi2_sample_minus_truth_median']:.0f};  "
                f"corr(posterior mean, truth) = {f['corr_posterior_mean_truth']:.2f}")
         ax.text(0.01, 0.97, txt, transform=ax.transAxes, va="top", fontsize=8, color=INK)
         ax.set(xlabel="triangle bin (k₁ ≤ k₂ ≤ k₃; grey lines: next k₁ bin)", ylabel="(B − ⟨B⟩_G) / σ_G")
-        ax.set_title(TITLES[k] + (": posterior − truth" if diff else ": truth and posterior"))
+        ax.set_title(TITLES[k] + (": posterior − truth" if diff else (": truth and posterior" if has(k) else ": posterior")))
 
     rows = ("x", "lin", "fin")
     fig, axes = plt.subplots(len(rows), 2, figsize=(17, 4.2 * len(rows)))
     for r, k in enumerate(rows):
         by_triangle(axes[r, 0], k, False)
-        by_triangle(axes[r, 1], k, True)
+        if has(k):
+            by_triangle(axes[r, 1], k, True)
+        else:  # simulation mock: no initial conditions to compare with
+            axes[r, 1].set_visible(False)
     axes[0, 0].legend(loc="lower right", fontsize=7.5, ncol=2, frameon=False)
-    axes[0, 1].legend(loc="lower right", fontsize=7.5, ncol=2, frameon=False)
+    if has("x"):
+        axes[0, 1].legend(loc="lower right", fontsize=7.5, ncol=2, frameon=False)
     fig.suptitle(f"{run.name}: binned bispectra, {args.n_bins} |k| bins up to "
                  f"{edges[-1]:.3f} h/Mpc ({n_tri} triangles); posterior from {len(post)} samples, "
                  f"sweeps {sweeps[0]}–{sweeps[-1]}", x=0.01, ha="left", fontsize=11, fontweight="bold")
@@ -238,8 +251,9 @@ def main() -> None:
     for ax, k in zip(axes, ("lin", "lin_wn", "lin_png")):
         ax.axhspan(-1, 1, color=MUTED, alpha=0.15, lw=0)
         ax.axhline(0, color=INK, lw=0.7)
-        ax.plot(ksum, truth[k], "o", ms=2.5, color=INK, alpha=0.35)
-        ax.plot(kc, binned(truth[k]), color=INK, lw=1.4, ls=(0, (3, 2)), label=lab_t)
+        if has(k):
+            ax.plot(ksum, truth[k], "o", ms=2.5, color=INK, alpha=0.35)
+            ax.plot(kc, binned(truth[k]), color=INK, lw=1.4, ls=(0, (3, 2)), label=lab_t)
         for c in range(n_ch):  # each chain on its own: chains can sit in different modes
             sel = chain_of == c
             if not np.any(sel):
@@ -261,9 +275,11 @@ def main() -> None:
 
     for k in FIELDS:
         f = summ["fields"][k]
-        print(f"{k:8s} chi2 truth {f['chi2_truth']:7.1f}  samples {f['chi2_samples_median']:7.1f}  "
-              f"latest {', '.join(f'{v:.1f}' for v in f['chi2_latest'])}  (sample-truth) "
-              f"{f['chi2_sample_minus_truth_median']:7.1f}  corr {f['corr_posterior_mean_truth']:+.2f}")
+        tr = (f"chi2 truth {f['chi2_truth']:7.1f}  " if has(k) else "")
+        dif = (f"  (sample-truth) {f['chi2_sample_minus_truth_median']:7.1f}  corr {f['corr_posterior_mean_truth']:+.2f}"
+               if has(k) else "")
+        print(f"{k:8s} {tr}samples {f['chi2_samples_median']:7.1f}  "
+              f"latest {', '.join(f'{v:.1f}' for v in f['chi2_latest'])}{dif}")
     print(out / "bispectra.png")
     print(out / "bispectra_ksum.png")
 

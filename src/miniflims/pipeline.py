@@ -142,9 +142,10 @@ def field_statistics(model: FieldModel, samples: Iterable[tuple[int, np.ndarray]
     return FieldStats(sum_w / n, last, sum_rho / n, n // last.shape[0])
 
 
-def apply_gates(blocks, gates: dict, logger: Callable = print) -> list:
+def apply_gates(blocks, gates: dict, logger: Callable = print, n_warmup: Optional[int] = None) -> list:
     """Wrap the blocks named in ``sampler.gates`` so that each acts only once
-    its condition holds (per chain, checked every sweep)."""
+    its conditions hold (per chain, checked every sweep): ``min_field_variance``
+    on <x^2>, ``min_sweep`` on the sweep index (``hyper['sweep']``)."""
     names = [b.name for b in blocks]
     unknown = sorted(set(gates) - set(names))
     if unknown:
@@ -152,14 +153,32 @@ def apply_gates(blocks, gates: dict, logger: Callable = print) -> list:
     out = []
     for b in blocks:
         g = gates.get(b.name)
-        if g is None or g.min_field_variance is None:
+        if g is None or (g.min_field_variance is None and g.min_sweep is None):
             out.append(b)
             continue
-        if b.name == "field":
-            raise ConfigError("sampler.gates.field: the field block cannot wait for the field variance")
-        thr = float(g.min_field_variance)
-        logger(f"block '{b.name}' acts once the white-noise variance <x^2> >= {thr:g} (per chain)")
-        out.append(gated_block(b, lambda st, thr=thr: jnp.mean(st["field"] ** 2) >= thr))
+        conds, text = [], []
+        if g.min_field_variance is not None:
+            if b.name == "field":
+                raise ConfigError("sampler.gates.field: the field block cannot wait for the field variance")
+            thr = float(g.min_field_variance)
+            conds.append(lambda st, h, thr=thr: jnp.mean(st["field"] ** 2) >= thr)
+            text.append(f"the white-noise variance <x^2> >= {thr:g} (per chain)")
+        if g.min_sweep is not None:
+            n0 = int(g.min_sweep)
+            if n_warmup is not None and n0 >= n_warmup:
+                raise ConfigError(f"sampler.gates.{b.name}.min_sweep = {n0} is not inside the warm-up "
+                                  f"({n_warmup} sweeps): samples would include sweeps with the block held")
+            conds.append(lambda st, h, n0=n0: h["sweep"] >= n0)
+            text.append(f"sweep >= {n0}")
+        logger(f"block '{b.name}' acts once " + " and ".join(text))
+
+        def is_open(st, h, conds=tuple(conds)):
+            on = conds[0](st, h)
+            for c in conds[1:]:
+                on = jnp.logical_and(on, c(st, h))
+            return on
+
+        out.append(gated_block(b, is_open))
     return out
 
 
@@ -311,10 +330,13 @@ def run(cfg: Config, logger: Callable = print, fresh: bool = False) -> RunResult
     key = jax.random.PRNGKey(s.seed)
     k_init, k_run = jax.random.split(key)
     state = initial_state(model, cfg, k_init, data.truth)
-    blocks = apply_gates([BLOCKS.get(name)(model, cfg) for name in s.blocks], s.gates, logger)
+    blocks = apply_gates([BLOCKS.get(name)(model, cfg) for name in s.blocks], s.gates, logger, s.n_warmup)
     if model.png is not None and "png" not in s.blocks:
         logger(f"png.enabled without a 'png' Gibbs block: PNG parameters fixed at {model.png.default().tolist()}")
-    hyper_fn = make_hyper_fn(s.schedules, model.hyper_defaults, s.n_warmup)
+    base_hyper = make_hyper_fn(s.schedules, model.hyper_defaults, s.n_warmup)
+
+    def hyper_fn(i):  # + the sweep index, for sampler.gates.<block>.min_sweep
+        return {**base_hyper(i), "sweep": jnp.asarray(i, jnp.int32)}
 
     stream = run_dir is not None and cfg.output.save_fields
     t_session = time.perf_counter()

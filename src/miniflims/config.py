@@ -193,6 +193,9 @@ class FieldPriorConfig:
     # lambda_ps (Manticore: 100), 0 = off. Schedulable as hyper-parameter "lambda_ps".
     lambda_ps: float = 0.0
     ps_prior_bins: int = 12
+    # Excess-kurtosis prior on the white noise: -0.5 lambda_kurt (kappa / sigma_kappa)^2,
+    # sigma_kappa = sqrt(24 / N) (Gaussian scatter). 0 = off. Schedulable as "lambda_kurt".
+    lambda_kurt: float = 0.0
     bispectrum: BispectrumPriorConfig = field(default_factory=BispectrumPriorConfig)
 
 
@@ -263,6 +266,10 @@ class GateConfig:
     # 0.95 to keep the PNG parameters fixed while the field grows from a
     # low-amplitude start (sampler.init.field_scale)
     min_field_variance: Optional[float] = None
+    # act only from this sweep on (0-based), e.g. 2000 to hold the PNG
+    # parameters for the first 2000 sweeps; must lie inside the warm-up.
+    # With both conditions set, the block acts when both hold.
+    min_sweep: Optional[int] = None
 
 
 @dataclass(frozen=True)

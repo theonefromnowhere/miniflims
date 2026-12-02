@@ -23,6 +23,8 @@ defaults from the config, see FieldModel.hyper_defaults)
     lambda_ps               strength of the Manticore power-spectrum prior (prior.lambda_ps)
     lambda_bs               strength of the white-noise bispectrum (Gaussianity)
                             prior (prior.bispectrum.lambda_bs)
+    lambda_kurt             strength of the white-noise excess-kurtosis prior
+                            (prior.lambda_kurt)
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ from .pinetree import PineTreeModel
 from .png import PNGModel
 from .power import linear_power
 
-HYPER_DEFAULTS = {"likelihood_temperature": 1.0, "lambda_ps": 0.0, "lambda_bs": 0.0}
+HYPER_DEFAULTS = {"likelihood_temperature": 1.0, "lambda_ps": 0.0, "lambda_bs": 0.0, "lambda_kurt": 0.0}
 
 NBAR_SPEC = ParamSpec("nbar", 1.0, 1e-3, 1e3, 0.1)
 
@@ -132,7 +134,9 @@ class FieldModel:
             **HYPER_DEFAULTS,
             "lambda_ps": float(cfg.prior.lambda_ps),
             "lambda_bs": float(cfg.prior.bispectrum.lambda_bs),
+            "lambda_kurt": float(cfg.prior.lambda_kurt),
         }
+        self._kurt_on = cfg.prior.lambda_kurt != 0 or "lambda_kurt" in cfg.sampler.schedules
 
     # ------------------------------------------------------------------ data
     def set_data(self, counts) -> "FieldModel":
@@ -347,9 +351,12 @@ class FieldModel:
     def _white_noise_bispectrum_raw(self, x):
         """sum_x d_i d_j d_l for every kept triangle bin (d_b = shell-filtered x)."""
         bs = self._bs
-        d = jnp.fft.irfftn(jnp.fft.rfftn(x)[None] * bs["masks"], s=x.shape, axes=(1, 2, 3))
+        d = jnp.fft.irfftn(jnp.fft.rfftn(x)[None] * bs["masks"], s=x.shape, axes=(1, 2, 3)).reshape(bs["n_bins"], -1)
+        # full tensor T_ijl, one i at a time: (n_bins, N) temporaries instead of (n_triangles, N) gathers
+        # (36 GB at 128^3); checkpoint keeps the reverse pass from storing every d * d_i
+        t = jax.lax.map(jax.checkpoint(lambda di: (d * di) @ d.T), d)
         idx = bs["idx"]
-        return jnp.sum(d[idx[:, 0]] * d[idx[:, 1]] * d[idx[:, 2]], axis=(1, 2, 3))
+        return t[idx[:, 0], idx[:, 1], idx[:, 2]]
 
     def white_noise_bispectrum_chi2(self, x):
         """sum over triangle bins of (B_bin / Gaussian scatter)^2; ~ number of
@@ -358,11 +365,20 @@ class FieldModel:
         z = (self._white_noise_bispectrum_raw(x) - bs["mean"]) / bs["scale"]
         return jnp.sum(z**2)
 
+    # ------------------------------------------- white-noise kurtosis prior
+    def white_noise_kurtosis(self, x):
+        """(excess kurtosis, its Gaussian scatter sqrt(24 / N)); same
+        definition as diagnostics.gaussianity_moments."""
+        d = x - jnp.mean(x)
+        m2 = jnp.mean(d**2)
+        return jnp.mean(d**4) / m2**2 - 3.0, (24.0 / x.size) ** 0.5
+
     def log_prior_field(self, x, hyper=None):
         """Gaussian white-noise prior (Manticore Eq. 1) plus, if switched on,
         the power-spectrum prior (Eq. 6) that keeps the binned white-noise
-        spectrum flat (lambda_ps), and the Gaussianity prior that keeps its
-        binned bispectrum at zero (lambda_bs)."""
+        spectrum flat (lambda_ps), the Gaussianity prior that keeps its
+        binned bispectrum at zero (lambda_bs), and the prior that keeps its
+        excess kurtosis at zero (lambda_kurt)."""
         hyper = {**self.hyper_defaults, **(hyper or {})}
         lp = -0.5 * jnp.sum(x**2)
         ps = self._ps
@@ -371,6 +387,9 @@ class FieldModel:
         lp = lp - 0.5 * hyper["lambda_ps"] * pen
         if self._bs["idx"].shape[0] and ("mean" in self._bs):
             lp = lp - 0.5 * hyper["lambda_bs"] * self.white_noise_bispectrum_chi2(x)
+        if self._kurt_on:
+            kappa, sig = self.white_noise_kurtosis(x)
+            lp = lp - 0.5 * hyper["lambda_kurt"] * (kappa / sig) ** 2
         return lp
 
     # ------------------------------------------------------------ posterior
